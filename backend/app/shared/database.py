@@ -6,8 +6,17 @@ never share a session across concurrent tasks. Schema changes go through
 Alembic migrations only.
 """
 
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import Depends, Request
 from sqlalchemy import MetaData
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import DeclarativeBase
 
 from app.config import Settings
@@ -28,3 +37,30 @@ class Base(DeclarativeBase):
 
 def create_engine(settings: Settings) -> AsyncEngine:
     return create_async_engine(settings.database_url.get_secret_value(), pool_pre_ping=True)
+
+
+def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    # Loaded attributes stay readable after commit; mapping to domain objects
+    # happens inside the unit of work, so no lazy loads are expected afterwards.
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
+    """Provide one ``AsyncSession`` per request.
+
+    The dependency never commits. Code that changes data must call
+    ``await session.commit()`` explicitly; anything uncommitted when the request
+    ends is rolled back. On an exception the transaction is rolled back before
+    the error propagates. The session is always closed and its connection
+    returned to the pool.
+    """
+    session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
+    async with session_factory() as session:
+        try:
+            yield session
+        except BaseException:
+            await session.rollback()
+            raise
+
+
+DbSession = Annotated[AsyncSession, Depends(get_session)]

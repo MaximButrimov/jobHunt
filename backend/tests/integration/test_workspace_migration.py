@@ -6,10 +6,8 @@ CI always sets it.
 """
 
 import asyncio
-import os
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -24,31 +22,18 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_e
 from app.modules.workspaces.domain import Workspace
 from app.modules.workspaces.infrastructure import WorkspaceRecord
 from app.shared.database import Base
-from tests.support import TEST_DATABASE_URL_VARIABLE
+from tests.support import disposable_database_url, requires_test_database
 
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 1, 15, 9, 30, tzinfo=UTC)
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get(TEST_DATABASE_URL_VARIABLE),
-    reason=f"{TEST_DATABASE_URL_VARIABLE} is not set",
-)
-
-
-def _database_url() -> str:
-    return os.environ[TEST_DATABASE_URL_VARIABLE]
-
-
-def _alembic_config(monkeypatch: pytest.MonkeyPatch) -> Config:
-    monkeypatch.setenv("JSA_DATABASE_URL", _database_url())
-    return Config(BACKEND_ROOT / "alembic.ini")
+pytestmark = requires_test_database
 
 
 def _run[T](work: Callable[[AsyncConnection], Coroutine[Any, Any, T]]) -> T:
     """Run ``work`` in one transaction that is always rolled back."""
 
     async def runner() -> T:
-        engine = create_async_engine(_database_url())
+        engine = create_async_engine(disposable_database_url())
         try:
             async with engine.connect() as connection:
                 transaction = await connection.begin()
@@ -60,15 +45,6 @@ def _run[T](work: Callable[[AsyncConnection], Coroutine[Any, Any, T]]) -> T:
             await engine.dispose()
 
     return asyncio.run(runner())
-
-
-@pytest.fixture
-def migrated(monkeypatch: pytest.MonkeyPatch) -> Iterator[Config]:
-    config = _alembic_config(monkeypatch)
-    command.downgrade(config, "base")
-    command.upgrade(config, "head")
-    yield config
-    command.downgrade(config, "base")
 
 
 def test_upgrade_creates_workspaces_table(migrated: Config) -> None:

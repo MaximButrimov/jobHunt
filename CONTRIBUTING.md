@@ -26,6 +26,7 @@ cd backend
 uv sync
 uv run alembic upgrade head
 uv run python -m app          # API on http://127.0.0.1:8000 (docs at /api/v1/docs)
+                              # Needs the migrated database; creates the local workspace.
 
 cd ../frontend
 npm ci
