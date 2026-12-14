@@ -1,0 +1,48 @@
+# --- Secrets and local configuration (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Personal and candidate data (never commit; use synthetic fixtures) ---
+/data/
+/storage/
+/uploads/
+*.dump
+*.sql.gz
+*.backup
+
+# --- Browser automation artefacts (profiles, cookies, recordings) ---
+playwright/.auth/
+test-results/
+playwright-report/
+blob-report/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Node / frontend ---
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+
+# --- Editors and OS ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Local Claude Code settings ---
+.claude/settings.local.json

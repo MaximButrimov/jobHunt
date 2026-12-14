@@ -6,6 +6,8 @@ An open-source assistant for discovering job opportunities in Spain, understandi
 
 This project is at the architecture and foundation stage. Job-source integrations, CV tailoring, and application-form assistance are planned capabilities; they should be implemented incrementally and documented as they become available.
 
+The foundation provides a local API shell (`/api/v1/health`), a UI shell, migration tooling for PostgreSQL, and CI. See [`CONTRIBUTING.md`](CONTRIBUTING.md#local-setup) to run it locally.
+
 ## Goals
 
 - Search across compliant job sources, including job boards and company career sites.
