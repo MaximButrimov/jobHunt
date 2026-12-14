@@ -1,0 +1,105 @@
+# CI never contacts job portals or LLM providers and uses synthetic data only.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: jsa_ci
+          POSTGRES_PASSWORD: synthetic-ci-password
+          POSTGRES_DB: jsa_ci
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jsa_ci -d jsa_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      JSA_DATABASE_URL: postgresql+asyncpg://jsa_ci:synthetic-ci-password@127.0.0.1:5432/jsa_ci
+      # Disposable database for migration tests (they would otherwise skip).
+      JSA_TEST_DATABASE_URL: postgresql+asyncpg://jsa_ci:synthetic-ci-password@127.0.0.1:5432/jsa_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          working-directory: backend
+      - run: uv sync --locked
+      - name: Format
+        run: uv run --locked ruff format --check .
+      - name: Lint
+        run: uv run --locked ruff check .
+      - name: Type check
+        run: uv run --locked mypy
+      - name: Tests
+        run: uv run --locked pytest
+      - name: Migrations apply and roll back
+        run: |
+          uv run --locked alembic upgrade head
+          uv run --locked alembic downgrade base
+          uv run --locked alembic upgrade head
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Format
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+      - name: Type check
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npm run build
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Secret scan (full history)
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          working-directory: backend
+      - name: Python dependency audit
+        working-directory: backend
+        run: uv audit --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+      - name: npm dependency audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
