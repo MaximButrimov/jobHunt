@@ -6,7 +6,7 @@ An open-source assistant for discovering job opportunities in Spain, understandi
 
 This project is at the architecture and foundation stage. Job-source integrations, CV tailoring, and application-form assistance are planned capabilities; they should be implemented incrementally and documented as they become available.
 
-The foundation provides a local API (`/api/v1/health`, and `/api/v1/candidate-profile` for the candidate profile and its facts; see `/api/v1/docs`), a UI shell, migration tooling for PostgreSQL, and CI. See [`CONTRIBUTING.md`](CONTRIBUTING.md#local-setup) to run it locally.
+The foundation provides a local API (`/api/v1/health`, and `/api/v1/candidate-profile` for the candidate profile and its facts; see `/api/v1/docs`), a local web UI for viewing and editing the candidate profile and its facts, migration tooling for PostgreSQL, and CI. See [`CONTRIBUTING.md`](CONTRIBUTING.md#local-setup) to run it locally.
 
 ## Goals
 
