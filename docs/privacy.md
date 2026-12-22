@@ -4,7 +4,7 @@ Job Search Assistant handles sensitive personal data: CVs, contact details, work
 
 ## Current state (foundation)
 
-The application does not yet collect or store candidate data. It consists of an API shell, a UI shell, and an empty database schema. The commitments below apply to every feature added from here on.
+The application does not yet collect or store candidate data. It consists of an API shell, a UI shell, and a database schema for workspaces and candidate profiles that no feature writes to yet. The candidate-profile schema holds a display name, an optional headline, and structured facts (skills, experience, education, languages, links), each with its source and whether the user has verified it. It has no fields for contact details, date of birth, nationality, photos, or other sensitive personal data. The commitments below apply to every feature added from here on.
 
 ## Principles
 

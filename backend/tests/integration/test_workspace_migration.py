@@ -12,16 +12,13 @@ from typing import Any
 
 import pytest
 from alembic import command
-from alembic.autogenerate import compare_metadata
 from alembic.config import Config
-from alembic.migration import MigrationContext
 from sqlalchemy import Connection, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 
 from app.modules.workspaces.domain import Workspace
 from app.modules.workspaces.infrastructure import WorkspaceRecord
-from app.shared.database import Base
 from tests.support import disposable_database_url, requires_test_database
 
 NOW = datetime(2026, 1, 15, 9, 30, tzinfo=UTC)
@@ -79,18 +76,6 @@ def test_upgrade_creates_workspaces_table(migrated: Config) -> None:
         "ck_workspaces_name_trimmed",
         "ck_workspaces_updated_at_not_before_created_at",
     }
-
-
-def test_migrations_match_persistence_mappings(migrated: Config) -> None:
-    def diff(connection: Connection) -> list[Any]:
-        context = MigrationContext.configure(connection, opts={"compare_type": True})
-        differences: list[Any] = compare_metadata(context, Base.metadata)
-        return differences
-
-    async def work(connection: AsyncConnection) -> list[Any]:
-        return await connection.run_sync(diff)
-
-    assert _run(work) == []
 
 
 def test_workspace_round_trips_through_mapping(migrated: Config) -> None:

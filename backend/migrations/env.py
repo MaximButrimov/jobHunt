@@ -6,6 +6,7 @@ from alembic import context
 from sqlalchemy.engine import Connection
 
 # Import each feature module's persistence mappings so autogenerate can see them.
+import app.modules.candidate_profiles.infrastructure
 import app.modules.workspaces.infrastructure  # noqa: F401
 from app.config import get_settings
 from app.shared.database import Base, create_engine
