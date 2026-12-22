@@ -15,10 +15,11 @@ from app.modules.candidate_profiles.domain import (
     CandidateProfile,
     FactDetails,
     FactProvenance,
+    Unchanged,
 )
 
-# A new profile needs a display name before the user has given one. The user
-# can choose their own once profile editing exists.
+# A new profile needs a display name before the user has given one; the user
+# can change it with ``edit_profile``.
 DEFAULT_PROFILE_DISPLAY_NAME = "My profile"
 
 
@@ -57,6 +58,15 @@ class CandidateProfileStore(Protocol):
 
     async def get_profile(self, workspace_id: UUID) -> CandidateProfile | None: ...
 
+    async def lock_profile(self, workspace_id: UUID) -> CandidateProfile | None:
+        """Return the workspace's profile, locked against concurrent changes until the
+        transaction ends, or ``None`` if the workspace has no profile."""
+        ...
+
+    async def update_profile(self, profile: CandidateProfile) -> None:
+        """Persist ``profile``'s display name, headline and ``updated_at``."""
+        ...
+
     async def add_fact(self, fact: CandidateFact) -> None: ...
 
     async def list_facts(self, profile_id: UUID) -> list[CandidateFact]:
@@ -89,6 +99,30 @@ async def get_or_create_profile(
 async def get_profile(store: CandidateProfileStore, workspace_id: UUID) -> CandidateProfile:
     """Return the workspace's candidate profile without creating one."""
     return await _require_profile(store, workspace_id)
+
+
+async def edit_profile(
+    store: CandidateProfileStore,
+    workspace_id: UUID,
+    *,
+    display_name: str | Unchanged = Unchanged.UNCHANGED,
+    headline: str | Unchanged | None = Unchanged.UNCHANGED,
+    now: datetime,
+) -> CandidateProfile:
+    """Change the workspace profile's display name and/or headline.
+
+    Omitted fields are kept; ``headline=None`` clears the headline. The profile
+    is locked while it is edited, so concurrent edits of different fields do
+    not overwrite each other. An edit that changes nothing writes nothing and
+    keeps ``updated_at``.
+    """
+    profile = await store.lock_profile(workspace_id)
+    if profile is None:
+        raise CandidateProfileNotFoundError(str(workspace_id))
+    edited = profile.edit(display_name=display_name, headline=headline, now=now)
+    if edited is not profile:
+        await store.update_profile(edited)
+    return edited
 
 
 async def add_fact(

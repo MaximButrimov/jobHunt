@@ -208,6 +208,28 @@ class SqlAlchemyCandidateProfileStore:
         ).one_or_none()
         return None if record is None else record.to_domain()
 
+    async def lock_profile(self, workspace_id: UUID) -> CandidateProfile | None:
+        record = (
+            await self._session.scalars(
+                select(CandidateProfileRecord)
+                .where(CandidateProfileRecord.workspace_id == workspace_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        return None if record is None else record.to_domain()
+
+    async def update_profile(self, profile: CandidateProfile) -> None:
+        await self._session.execute(
+            update(CandidateProfileRecord)
+            .where(CandidateProfileRecord.id == profile.id)
+            .values(
+                display_name=profile.display_name,
+                headline=profile.headline,
+                updated_at=profile.updated_at,
+            )
+        )
+
     async def add_fact(self, fact: CandidateFact) -> None:
         self._session.add(CandidateFactRecord.from_domain(fact))
         await self._session.flush()

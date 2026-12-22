@@ -494,3 +494,115 @@ def test_writes_are_committed_and_visible_to_other_connections(
     assert [(str(row.id), row.kind, row.details["url"]) for row in rows] == [
         (fact["id"], "link", "https://portfolio.example.org/alex")
     ]
+
+
+# --- Editing the profile ----------------------------------------------------------------
+
+
+def _patch(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
+    response = client.patch(PROFILE_URL, json=body)
+    assert response.status_code == 200, response.json()
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def test_patch_changes_only_the_display_name(client: TestClient, profile: dict[str, Any]) -> None:
+    _patch(client, {"headline": "Synthetic analyst"})
+
+    edited = _patch(client, {"display_name": "  Alex Example "})
+
+    assert set(edited) == {"id", "display_name", "headline", "created_at", "updated_at"}
+    assert edited["display_name"] == "Alex Example"
+    assert edited["headline"] == "Synthetic analyst"
+    assert edited["id"] == profile["id"]
+    assert edited["created_at"] == profile["created_at"]
+    assert edited["updated_at"] > profile["updated_at"]
+
+
+def test_patch_changes_only_the_headline(client: TestClient, profile: dict[str, Any]) -> None:
+    edited = _patch(client, {"headline": "Synthetic analyst"})
+
+    assert edited["headline"] == "Synthetic analyst"
+    assert edited["display_name"] == profile["display_name"]
+
+
+@pytest.mark.parametrize("headline", [None, "  "])
+def test_patch_clears_the_headline(
+    client: TestClient, profile: dict[str, Any], headline: str | None
+) -> None:
+    _patch(client, {"headline": "Synthetic analyst"})
+
+    edited = _patch(client, {"headline": headline})
+
+    assert edited["headline"] is None
+
+
+def test_patch_is_persisted_and_keeps_identity(client: TestClient, profile: dict[str, Any]) -> None:
+    edited = _patch(client, {"display_name": "Alex", "headline": "Analyst"})
+
+    assert client.get(PROFILE_URL).json() == edited
+    [row] = _sql("SELECT id, workspace_id, display_name, headline FROM candidate_profiles")
+    assert (str(row.id), row.display_name, row.headline) == (profile["id"], "Alex", "Analyst")
+    assert row.workspace_id == UUID("00000000-0000-0000-0000-000000000001")
+
+
+@pytest.mark.parametrize("body", [{}, {"display_name": "My profile", "headline": None}])
+def test_patch_without_a_change_keeps_updated_at(
+    client: TestClient, profile: dict[str, Any], body: dict[str, Any]
+) -> None:
+    assert _patch(client, body) == profile
+
+
+@pytest.mark.parametrize(
+    ("body", "location"),
+    [
+        ({"display_name": None}, ["body", "display_name"]),
+        ({"display_name": "   "}, ["body", "display_name"]),
+        ({"display_name": "a" * 101}, ["body", "display_name"]),
+        ({"display_name": 42}, ["body", "display_name"]),
+        ({"headline": "a" * 201}, ["body", "headline"]),
+        ({"headline": "Analyst", "workspace_id": UNECHOED_MARKER}, ["body", "workspace_id"]),
+        ({"id": UNECHOED_MARKER}, ["body", "id"]),
+    ],
+)
+def test_patch_rejects_invalid_values_and_changes_nothing(
+    client: TestClient,
+    profile: dict[str, Any],
+    body: dict[str, Any],
+    location: list[str | int],
+) -> None:
+    response = client.patch(PROFILE_URL, json=body)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert location in _error_locations(response.json())
+    assert UNECHOED_MARKER not in response.text
+    assert client.get(PROFILE_URL).json() == profile
+
+
+def test_patch_requires_a_json_body(client: TestClient, profile: dict[str, Any]) -> None:
+    response = client.patch(PROFILE_URL)
+
+    assert response.status_code == 422
+    assert ["body"] in _error_locations(response.json())
+
+
+def test_patch_is_404_without_a_profile(client: TestClient) -> None:
+    response = client.patch(PROFILE_URL, json={"display_name": "Alex"})
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {"code": "not_found", "message": "Candidate profile not found."}
+    }
+    assert _count("candidate_profiles") == 0
+
+
+@pytest.mark.usefixtures("other_workspace_fact")
+def test_patch_only_changes_the_default_workspace_profile(
+    client: TestClient, profile: dict[str, Any]
+) -> None:
+    _patch(client, {"display_name": "Alex"})
+
+    assert _sql(
+        "SELECT display_name FROM candidate_profiles WHERE id = :id", {"id": OTHER_PROFILE_ID}
+    ) == [("Other candidate",)]

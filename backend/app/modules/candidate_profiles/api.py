@@ -17,6 +17,7 @@ from app.modules.candidate_profiles.application import (
     CandidateProfileNotFoundError,
     WorkspaceNotFoundError,
     add_fact,
+    edit_profile,
     get_or_create_profile,
     get_profile,
     list_facts,
@@ -29,6 +30,7 @@ from app.modules.candidate_profiles.schemas import (
     CandidateFactListResponse,
     CandidateFactResponse,
     CandidateProfileResponse,
+    EditProfileRequest,
 )
 from app.modules.workspaces.api import CurrentWorkspaceId
 from app.shared.database import DbSession
@@ -85,6 +87,29 @@ async def create_candidate_profile(
     if result.created:
         response.status_code = HTTPStatus.CREATED
     return CandidateProfileResponse.from_domain(result.profile)
+
+
+@router.patch("", responses={**_NOT_FOUND, **_UNPROCESSABLE})
+async def edit_candidate_profile(
+    request: EditProfileRequest, session: DbSession, workspace_id: CurrentWorkspaceId
+) -> CandidateProfileResponse:
+    """Change the display name and/or headline. Omitted fields are kept; a null headline
+    clears it."""
+    try:
+        profile = await edit_profile(
+            SqlAlchemyCandidateProfileStore(session),
+            workspace_id,
+            display_name=request.display_name_change(),
+            headline=request.headline_change(),
+            now=datetime.now(UTC),
+        )
+    except CandidateProfileNotFoundError:
+        raise _not_found(_PROFILE_NOT_FOUND) from None
+    except InvalidCandidateProfileError as error:
+        # Only reachable if the clock moved back past the profile's creation time.
+        raise HTTPException(HTTPStatus.UNPROCESSABLE_CONTENT, detail=str(error)) from None
+    await session.commit()
+    return CandidateProfileResponse.from_domain(profile)
 
 
 @router.get("/facts", responses=_NOT_FOUND)
