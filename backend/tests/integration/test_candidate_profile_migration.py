@@ -15,7 +15,7 @@ from uuid import UUID
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, inspect, select, text
+from sqlalchemy import Connection, Inspector, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 
@@ -45,6 +45,7 @@ NOW = datetime(2026, 1, 15, 9, 30, tzinfo=UTC)
 WORKSPACE_ID = UUID("00000000-0000-0000-0000-0000000000a1")
 PROFILE_ID = UUID("00000000-0000-0000-0000-0000000000b1")
 WORKSPACES_REVISION = "934839e6a9b7"
+CANDIDATE_TABLES_REVISION = "e1bf5a508eb9"
 
 
 def _run[T](work: Callable[[AsyncConnection], Coroutine[Any, Any, T]]) -> T:
@@ -105,6 +106,31 @@ async def _insert_fact(connection: AsyncConnection, row: dict[str, Any]) -> None
     )
 
 
+def _describe_keys(inspector: Inspector, table: str) -> dict[str, dict[str, list[str]]]:
+    """Unique constraints, and the indexes that do not merely back one."""
+    return {
+        "unique": {
+            str(constraint["name"]): constraint["column_names"]
+            for constraint in inspector.get_unique_constraints(table)
+        },
+        "indexes": {
+            str(index["name"]): [str(column) for column in index["column_names"]]
+            for index in inspector.get_indexes(table)
+            if "duplicates_constraint" not in index
+        },
+    }
+
+
+async def _insert_profile(connection: AsyncConnection, workspace_id: UUID) -> None:
+    await connection.execute(
+        text(
+            "INSERT INTO candidate_profiles (id, workspace_id, display_name) "
+            "VALUES (gen_random_uuid(), :workspace_id, 'Alex Example')"
+        ),
+        {"workspace_id": workspace_id},
+    )
+
+
 def test_upgrade_creates_candidate_tables(migrated: Config) -> None:
     def describe(connection: Connection) -> dict[str, Any]:
         inspector = inspect(connection)
@@ -123,9 +149,7 @@ def test_upgrade_creates_candidate_tables(migrated: Config) -> None:
                     )
                     for key in inspector.get_foreign_keys(table)
                 ],
-                "indexes": {
-                    index["name"]: index["column_names"] for index in inspector.get_indexes(table)
-                },
+                **_describe_keys(inspector, table),
                 "checks": {check["name"] for check in inspector.get_check_constraints(table)},
             }
             for table in ("candidate_profiles", "candidate_facts")
@@ -153,7 +177,8 @@ def test_upgrade_creates_candidate_tables(migrated: Config) -> None:
             "RESTRICT",
         )
     ]
-    assert profiles["indexes"] == {"ix_candidate_profiles_workspace_id": ["workspace_id"]}
+    assert profiles["unique"] == {"uq_candidate_profiles_workspace_id": ["workspace_id"]}
+    assert profiles["indexes"] == {}
     assert facts["columns"] == {
         "id": ("UUID()", False),
         "profile_id": ("UUID()", False),
@@ -174,6 +199,7 @@ def test_upgrade_creates_candidate_tables(migrated: Config) -> None:
             "CASCADE",
         )
     ]
+    assert facts["unique"] == {}
     assert facts["indexes"] == {"ix_candidate_facts_profile_id_kind": ["profile_id", "kind"]}
     assert facts["checks"] == {
         "ck_candidate_facts_kind_known",
@@ -384,4 +410,102 @@ def test_downgrade_removes_candidate_tables_and_keeps_workspaces(migrated: Confi
         "workspaces": True,
         "candidate_profiles": False,
         "candidate_facts": False,
+    }
+
+
+# --- One candidate profile per workspace (revision 39cb93bcdf46) ----------------
+
+OTHER_WORKSPACE_ID = UUID("00000000-0000-0000-0000-0000000000a2")
+
+
+async def _insert_workspaces(connection: AsyncConnection) -> None:
+    await connection.execute(
+        text("INSERT INTO workspaces (id, name) VALUES (:first, 'First'), (:second, 'Second')"),
+        {"first": WORKSPACE_ID, "second": OTHER_WORKSPACE_ID},
+    )
+
+
+def _commit(work: Callable[[AsyncConnection], Coroutine[Any, Any, None]]) -> None:
+    """Run ``work`` in one committed transaction."""
+
+    async def runner() -> None:
+        engine = create_async_engine(disposable_database_url())
+        try:
+            async with engine.begin() as connection:
+                await work(connection)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(runner())
+
+
+def _profile_keys() -> dict[str, dict[str, list[str]]]:
+    async def work(connection: AsyncConnection) -> dict[str, dict[str, list[str]]]:
+        return await connection.run_sync(
+            lambda sync: _describe_keys(inspect(sync), "candidate_profiles")
+        )
+
+    return _run(work)
+
+
+def test_workspace_cannot_have_a_second_profile(migrated: Config) -> None:
+    async def work(connection: AsyncConnection) -> None:
+        await _insert_workspaces(connection)
+        await _insert_profile(connection, WORKSPACE_ID)
+        await _insert_profile(connection, WORKSPACE_ID)
+
+    with pytest.raises(IntegrityError, match="uq_candidate_profiles_workspace_id"):
+        _run(work)
+
+
+def test_each_workspace_can_have_its_own_profile(migrated: Config) -> None:
+    async def work(connection: AsyncConnection) -> int:
+        await _insert_workspaces(connection)
+        await _insert_profile(connection, WORKSPACE_ID)
+        await _insert_profile(connection, OTHER_WORKSPACE_ID)
+        count: int = (
+            await connection.execute(text("SELECT count(*) FROM candidate_profiles"))
+        ).scalar_one()
+        return count
+
+    assert _run(work) == 2
+
+
+def test_downgrade_restores_index_and_allows_several_profiles(migrated: Config) -> None:
+    command.downgrade(migrated, CANDIDATE_TABLES_REVISION)
+
+    async def work(connection: AsyncConnection) -> int:
+        await _insert_workspaces(connection)
+        await _insert_profile(connection, WORKSPACE_ID)
+        await _insert_profile(connection, WORKSPACE_ID)
+        count: int = (
+            await connection.execute(text("SELECT count(*) FROM candidate_profiles"))
+        ).scalar_one()
+        return count
+
+    assert _profile_keys() == {
+        "unique": {},
+        "indexes": {"ix_candidate_profiles_workspace_id": ["workspace_id"]},
+    }
+    assert _run(work) == 2
+
+
+def test_upgrade_refuses_a_workspace_with_several_profiles(migrated: Config) -> None:
+    command.downgrade(migrated, CANDIDATE_TABLES_REVISION)
+
+    async def seed(connection: AsyncConnection) -> None:
+        await _insert_workspaces(connection)
+        await _insert_profile(connection, WORKSPACE_ID)
+        await _insert_profile(connection, WORKSPACE_ID)
+        await _insert_profile(connection, OTHER_WORKSPACE_ID)
+
+    _commit(seed)
+
+    with pytest.raises(RuntimeError, match=r"1 workspace\(s\) have more than one"):
+        command.upgrade(migrated, "head")
+
+    # The failed upgrade changed nothing: the schema is still at the old revision.
+    assert _profile_keys() == {
+        "unique": {},
+        "indexes": {"ix_candidate_profiles_workspace_id": ["workspace_id"]},
     }

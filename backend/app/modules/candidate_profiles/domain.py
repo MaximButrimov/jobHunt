@@ -188,7 +188,10 @@ class FactProvenance:
 
 @dataclass(frozen=True, slots=True)
 class CandidateProfile:
-    """The candidate a workspace's facts describe. Holds no contact details."""
+    """The candidate a workspace's facts describe. Holds no contact details.
+
+    A workspace has at most one profile; the database enforces this.
+    """
 
     id: UUID
     workspace_id: UUID

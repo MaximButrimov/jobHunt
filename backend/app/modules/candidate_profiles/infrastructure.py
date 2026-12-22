@@ -57,9 +57,10 @@ class CandidateProfileRecord(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     # No cascade: removing a workspace must be an explicit use case that
-    # deletes its data deliberately, not a side effect.
+    # deletes its data deliberately, not a side effect. Unique: a workspace
+    # describes one candidate; its index also serves the foreign key.
     workspace_id: Mapped[UUID] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="RESTRICT"), index=True
+        ForeignKey("workspaces.id", ondelete="RESTRICT"), unique=True
     )
     display_name: Mapped[str] = mapped_column(String(PROFILE_DISPLAY_NAME_MAX_LENGTH))
     headline: Mapped[str | None] = mapped_column(String(PROFILE_HEADLINE_MAX_LENGTH))
