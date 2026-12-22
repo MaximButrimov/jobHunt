@@ -47,6 +47,20 @@ Run these before opening a pull request. CI runs the same commands.
 
 Migration tests need a **disposable** PostgreSQL database: they reset its schema. Set `JSA_TEST_DATABASE_URL` (an async `postgresql+asyncpg://` URL) in your shell to run them; without it they are skipped. CI always runs them.
 
+### Browser tests
+
+`e2e/playwright/` holds a few Playwright tests of critical flows against the real backend and frontend. They need a **disposable** PostgreSQL database, because the run resets its schema first; it refuses to run against the database in `JSA_DATABASE_URL` or `.env`. Stop any dev servers on ports 8000 and 5173 first: the run starts its own and never reuses existing ones.
+
+```sh
+cd frontend && npm ci            # the run starts the frontend dev server
+cd ../e2e/playwright
+npm ci
+npx playwright install chromium
+JSA_E2E_DATABASE_URL=postgresql+asyncpg://user:pass@127.0.0.1:5432/disposable_db npm test
+```
+
+If the backend cannot run natively, set `JSA_E2E_BACKEND_COMMAND` to a command that resets the same database's schema and serves the API on `127.0.0.1:8000`, for example in a container. CI runs these tests in the `e2e` job.
+
 ## Database changes
 
 All schema changes go through Alembic migrations (`uv run alembic revision --autogenerate -m "..."`), reviewed like code. Register each module's persistence mappings in `backend/migrations/env.py` so that autogenerate and the drift test can see them. Never rely on automatic schema creation. Each migration must upgrade and downgrade cleanly.
