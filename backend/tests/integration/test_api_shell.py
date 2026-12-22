@@ -20,8 +20,12 @@ def app() -> FastAPI:
 
 @pytest.fixture
 def client(app: FastAPI) -> Iterator[TestClient]:
-    with TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
-        yield client
+    # Not entered as a context manager, so the lifespan (database startup) does
+    # not run: these tests cover the HTTP shell only. The lifespan is covered by
+    # test_database_session.py against the disposable test database.
+    client = TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False)
+    yield client
+    client.close()
 
 
 def test_health_reports_ok(client: TestClient) -> None:
