@@ -4,7 +4,7 @@ Job Search Assistant handles sensitive personal data: CVs, contact details, work
 
 ## Current state (foundation)
 
-The local API can store a candidate profile and facts that the user submits to `/api/v1/candidate-profile`, in the local PostgreSQL database only. Nothing is sent anywhere else, and there is no UI, CV upload, or import for this data yet. The candidate-profile schema holds a display name, an optional headline, and structured facts (skills, experience, education, languages, links), each with its source and whether the user has verified it. It has no fields for contact details, date of birth, nationality, photos, or other sensitive personal data. The commitments below apply to every feature added from here on.
+The local web UI and API can store a candidate profile and facts that the user enters, in the local PostgreSQL database only. Nothing is sent anywhere else, and the browser keeps this data only in memory while the page is open, never in browser storage. There is no CV upload or import yet. The candidate-profile schema holds a display name, an optional headline, and structured facts (skills, experience, education, languages, links), each with its source and whether the user has verified it. It has no fields for contact details, date of birth, nationality, photos, or other sensitive personal data. The commitments below apply to every feature added from here on.
 
 ## Principles
 
