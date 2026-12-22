@@ -6,8 +6,10 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app import __version__
+from app.modules.candidate_profiles.api import router as candidate_profile_router
 
 api_v1_router = APIRouter()
+api_v1_router.include_router(candidate_profile_router)
 
 
 class HealthResponse(BaseModel):

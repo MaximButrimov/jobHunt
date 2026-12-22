@@ -15,6 +15,7 @@ from app.modules.candidate_profiles.application import (
     WorkspaceNotFoundError,
     add_fact,
     get_or_create_profile,
+    get_profile,
     list_facts,
     verify_fact,
 )
@@ -241,3 +242,19 @@ def test_verification_time_cannot_precede_the_fact(store: FakeCandidateProfileSt
         run(verify_fact(store, WORKSPACE_ID, imported.id, now=NOW))
 
     assert store.verification_updates == []
+
+
+# --- get_profile --------------------------------------------------------------------
+
+
+def test_get_profile_returns_the_workspace_profile(store: FakeCandidateProfileStore) -> None:
+    created = run(get_or_create_profile(store, WORKSPACE_ID, now=NOW)).profile
+
+    assert run(get_profile(store, WORKSPACE_ID)) == created
+
+
+def test_get_profile_does_not_create_one(store: FakeCandidateProfileStore) -> None:
+    with pytest.raises(CandidateProfileNotFoundError):
+        run(get_profile(store, WORKSPACE_ID))
+
+    assert store.profiles == {}

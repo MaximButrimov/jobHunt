@@ -86,6 +86,11 @@ async def get_or_create_profile(
     return GetOrCreateProfileResult(profile=stored, created=stored.id == candidate.id)
 
 
+async def get_profile(store: CandidateProfileStore, workspace_id: UUID) -> CandidateProfile:
+    """Return the workspace's candidate profile without creating one."""
+    return await _require_profile(store, workspace_id)
+
+
 async def add_fact(
     store: CandidateProfileStore,
     workspace_id: UUID,
