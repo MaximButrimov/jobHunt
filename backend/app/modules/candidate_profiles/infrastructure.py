@@ -1,18 +1,21 @@
-"""SQLAlchemy persistence mapping for candidate profiles and their facts.
+"""SQLAlchemy persistence mapping and storage for candidate profiles and their facts.
 
 Internal to the candidate_profiles module. Each fact's typed details are stored
 as a JSON object in ``candidate_facts.details``, discriminated by ``kind``; the
-domain model validates them when a row is mapped back.
+domain model validates them when a row is mapped back (ADR 0005).
 """
 
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func, select, update
+from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.modules.candidate_profiles.application import WorkspaceNotFoundError
 from app.modules.candidate_profiles.domain import (
     PROFILE_DISPLAY_NAME_MAX_LENGTH,
     PROFILE_HEADLINE_MAX_LENGTH,
@@ -36,6 +39,7 @@ from app.modules.candidate_profiles.domain import (
 from app.shared.database import Base
 
 _ENUM_COLUMN_LENGTH = 32
+_WORKSPACE_FOREIGN_KEY = "fk_candidate_profiles_workspace_id_workspaces"
 
 
 def _one_of(column: str, values: type[FactKind | FactSource | VerificationStatus]) -> str:
@@ -156,6 +160,94 @@ class CandidateFactRecord(Base):
             verified_at=self.verified_at,
             created_at=self.created_at,
             updated_at=self.updated_at,
+        )
+
+
+class SqlAlchemyCandidateProfileStore:
+    """PostgreSQL implementation of ``CandidateProfileStore`` within the caller's session."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add_profile_if_absent(self, profile: CandidateProfile) -> CandidateProfile:
+        # INSERT ... ON CONFLICT DO NOTHING on the one-profile-per-workspace
+        # constraint is atomic under concurrency: a competing insert waits for
+        # the first transaction, then skips. The follow-up SELECT (a new
+        # snapshot under READ COMMITTED) sees the winning row. The savepoint
+        # keeps the caller's transaction usable if the workspace is missing.
+        try:
+            async with self._session.begin_nested():
+                await self._session.execute(
+                    insert(CandidateProfileRecord)
+                    .values(
+                        id=profile.id,
+                        workspace_id=profile.workspace_id,
+                        display_name=profile.display_name,
+                        headline=profile.headline,
+                        created_at=profile.created_at,
+                        updated_at=profile.updated_at,
+                    )
+                    .on_conflict_do_nothing(index_elements=[CandidateProfileRecord.workspace_id])
+                )
+        except IntegrityError as error:
+            if _WORKSPACE_FOREIGN_KEY in str(error.orig):
+                raise WorkspaceNotFoundError(str(profile.workspace_id)) from None
+            raise
+        stored = await self.get_profile(profile.workspace_id)
+        if stored is None:  # Unreachable: the row was just inserted or already existed.
+            raise RuntimeError("candidate profile missing after insert")
+        return stored
+
+    async def get_profile(self, workspace_id: UUID) -> CandidateProfile | None:
+        record = (
+            await self._session.scalars(
+                select(CandidateProfileRecord)
+                .where(CandidateProfileRecord.workspace_id == workspace_id)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        return None if record is None else record.to_domain()
+
+    async def add_fact(self, fact: CandidateFact) -> None:
+        self._session.add(CandidateFactRecord.from_domain(fact))
+        await self._session.flush()
+
+    async def list_facts(self, profile_id: UUID) -> list[CandidateFact]:
+        records = await self._session.scalars(
+            select(CandidateFactRecord)
+            .where(CandidateFactRecord.profile_id == profile_id)
+            .order_by(CandidateFactRecord.created_at, CandidateFactRecord.id)
+            .execution_options(populate_existing=True)
+        )
+        return [record.to_domain() for record in records]
+
+    async def lock_fact(self, workspace_id: UUID, fact_id: UUID) -> CandidateFact | None:
+        record = (
+            await self._session.scalars(
+                select(CandidateFactRecord)
+                .join(
+                    CandidateProfileRecord,
+                    CandidateProfileRecord.id == CandidateFactRecord.profile_id,
+                )
+                .where(
+                    CandidateFactRecord.id == fact_id,
+                    CandidateProfileRecord.workspace_id == workspace_id,
+                )
+                .with_for_update(of=CandidateFactRecord)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        return None if record is None else record.to_domain()
+
+    async def update_fact_verification(self, fact: CandidateFact) -> None:
+        await self._session.execute(
+            update(CandidateFactRecord)
+            .where(CandidateFactRecord.id == fact.id)
+            .values(
+                verification_status=fact.verification_status.value,
+                verified_at=fact.verified_at,
+                updated_at=fact.updated_at,
+            )
         )
 
 
