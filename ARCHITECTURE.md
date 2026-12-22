@@ -81,7 +81,8 @@ job-search-assistant/
 │       ├── 0001-modular-monolith.md
 │       ├── 0002-python-fastapi.md
 │       ├── 0003-llm-provider-boundary.md
-│       └── 0004-search-profile-and-matching.md
+│       ├── 0004-search-profile-and-matching.md
+│       └── 0005-candidate-fact-details-storage.md
 ├── backend/
 │   ├── pyproject.toml
 │   ├── uv.lock
@@ -184,6 +185,7 @@ Core concepts are `Workspace`, `CandidateProfile`, `CandidateFact`, `SearchProfi
 - Associate user-owned data with a workspace from the beginning. Do not implement hosted authentication until required, but do not assume globally shared candidate or application records.
 - Keep domain models separate from Pydantic API schemas and SQLAlchemy persistence mappings.
 - Use explicit Alembic migrations. Never rely on ORM auto-create/update for production schema changes.
+- A workspace has at most one `CandidateProfile`. Its facts share one table, with kind-specific details stored as type-tagged JSONB and validated by the domain (ADR 0005).
 - Make source ingestion idempotent. Deduplicate using canonical URL and source-specific stable identifiers; use a cautious secondary fingerprint only when canonical URLs are unavailable.
 - Preserve source URL, source ID, collection time, and last verification time. Expire or flag stale listings rather than silently presenting them as current.
 - Store match and tailoring provenance, including the profile version, job version, rule/provider version, and facts used.
