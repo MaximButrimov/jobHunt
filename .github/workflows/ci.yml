@@ -82,6 +82,59 @@ jobs:
       - name: Build
         run: npm run build
 
+  e2e:
+    # Browser tests against the real backend and frontend. Not a required
+    # check in the main ruleset. Uses only the disposable CI database.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: jsa_ci
+          POSTGRES_PASSWORD: synthetic-ci-password
+          POSTGRES_DB: jsa_ci
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jsa_ci -d jsa_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      JSA_E2E_DATABASE_URL: postgresql+asyncpg://jsa_ci:synthetic-ci-password@127.0.0.1:5432/jsa_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          working-directory: backend
+      - name: Backend dependencies
+        working-directory: backend
+        run: uv sync --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            e2e/playwright/package-lock.json
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: E2E dependencies
+        working-directory: e2e/playwright
+        run: npm ci
+      - name: Format
+        working-directory: e2e/playwright
+        run: npm run format:check
+      - name: Type check
+        working-directory: e2e/playwright
+        run: npm run typecheck
+      - name: Browser
+        working-directory: e2e/playwright
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests
+        working-directory: e2e/playwright
+        run: npm test
+
   security:
     runs-on: ubuntu-latest
     steps:
