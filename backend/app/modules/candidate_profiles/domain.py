@@ -9,7 +9,7 @@ state. Only facts the user has verified may later back generated material.
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import ClassVar
 from urllib.parse import urlsplit
 from uuid import UUID, uuid7
@@ -29,6 +29,12 @@ _LINK_SCHEMES = frozenset({"http", "https"})
 
 class InvalidCandidateProfileError(ValueError):
     """A candidate-profile or candidate-fact value violates a domain invariant."""
+
+
+class Unchanged(Enum):
+    """Marks an edit argument that was not given, as distinct from ``None``."""
+
+    UNCHANGED = "unchanged"
 
 
 class FactKind(StrEnum):
@@ -223,6 +229,46 @@ class CandidateProfile:
             created_at=now,
             updated_at=now,
         )
+
+    def edit(
+        self,
+        *,
+        display_name: str | Unchanged = Unchanged.UNCHANGED,
+        headline: str | Unchanged | None = Unchanged.UNCHANGED,
+        now: datetime,
+    ) -> CandidateProfile:
+        """Return the profile with the given fields changed; omitted fields are kept.
+
+        Values are normalized as on creation: surrounding whitespace is removed
+        and a blank or ``None`` headline clears it. Identity, workspace and
+        ``created_at`` never change. If nothing changes, this same profile is
+        returned and ``updated_at`` is kept.
+        """
+        new_display_name = (
+            self.display_name
+            if display_name is Unchanged.UNCHANGED
+            else normalize_display_name(display_name)
+        )
+        new_headline = (
+            self.headline if headline is Unchanged.UNCHANGED else normalize_headline(headline)
+        )
+        if (new_display_name, new_headline) == (self.display_name, self.headline):
+            return self
+        return replace(self, display_name=new_display_name, headline=new_headline, updated_at=now)
+
+
+def normalize_display_name(value: str) -> str:
+    """Return a profile display name without surrounding whitespace, or raise if invalid."""
+    normalized = value.strip()
+    _require_text(normalized, "display_name", PROFILE_DISPLAY_NAME_MAX_LENGTH)
+    return normalized
+
+
+def normalize_headline(value: str | None) -> str | None:
+    """Return a headline without surrounding whitespace, ``None`` if blank, or raise."""
+    normalized = _strip_optional(value)
+    _optional_text(normalized, "headline", PROFILE_HEADLINE_MAX_LENGTH)
+    return normalized
 
 
 @dataclass(frozen=True, slots=True)

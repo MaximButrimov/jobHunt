@@ -8,6 +8,7 @@ import pytest
 from app.modules.candidate_profiles.domain import (
     DESCRIPTION_MAX_LENGTH,
     PROFILE_DISPLAY_NAME_MAX_LENGTH,
+    PROFILE_HEADLINE_MAX_LENGTH,
     CandidateFact,
     CandidateProfile,
     Education,
@@ -21,6 +22,7 @@ from app.modules.candidate_profiles.domain import (
     Link,
     Skill,
     SkillProficiency,
+    Unchanged,
     VerificationStatus,
     WorkExperience,
     YearMonth,
@@ -266,3 +268,69 @@ def test_link_rejects_unsafe_or_malformed_urls(url: str, message: str) -> None:
 def test_link_accepts_http_and_https() -> None:
     assert Link("Site", "http://example.org").url == "http://example.org"
     assert Link("Site", "https://example.org/a?b=c").url == "https://example.org/a?b=c"
+
+
+# --- Editing a profile --------------------------------------------------------------
+
+
+def make_profile() -> CandidateProfile:
+    return CandidateProfile.create(WORKSPACE_ID, "Alex", headline="Synthetic analyst", now=NOW)
+
+
+def test_edit_changes_only_the_display_name() -> None:
+    profile = make_profile()
+
+    edited = profile.edit(display_name="  Alex Example ", now=LATER)
+
+    assert edited.display_name == "Alex Example"
+    assert edited.headline == "Synthetic analyst"
+    assert edited.updated_at == LATER
+    assert (edited.id, edited.workspace_id, edited.created_at) == (
+        profile.id,
+        profile.workspace_id,
+        profile.created_at,
+    )
+
+
+def test_edit_changes_only_the_headline() -> None:
+    edited = make_profile().edit(headline=" Synthetic engineer ", now=LATER)
+
+    assert edited.display_name == "Alex"
+    assert edited.headline == "Synthetic engineer"
+
+
+@pytest.mark.parametrize("headline", [None, "", "   "])
+def test_edit_clears_the_headline(headline: str | None) -> None:
+    assert make_profile().edit(headline=headline, now=LATER).headline is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"display_name": Unchanged.UNCHANGED, "headline": Unchanged.UNCHANGED},
+        {"display_name": " Alex ", "headline": "Synthetic analyst"},
+    ],
+)
+def test_edit_without_a_change_returns_the_same_profile(changes: dict[str, object]) -> None:
+    profile = make_profile()
+
+    assert profile.edit(**changes, now=LATER) is profile  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"display_name": "  "}, "blank"),
+        ({"display_name": "a" * (PROFILE_DISPLAY_NAME_MAX_LENGTH + 1)}, "at most"),
+        ({"headline": "a" * (PROFILE_HEADLINE_MAX_LENGTH + 1)}, "at most"),
+    ],
+)
+def test_edit_rejects_invalid_values(changes: dict[str, str], message: str) -> None:
+    with pytest.raises(InvalidCandidateProfileError, match=message):
+        make_profile().edit(**changes, now=LATER)
+
+
+def test_edit_rejects_a_time_before_creation() -> None:
+    with pytest.raises(InvalidCandidateProfileError, match="earlier"):
+        make_profile().edit(display_name="Other", now=NOW - timedelta(seconds=1))

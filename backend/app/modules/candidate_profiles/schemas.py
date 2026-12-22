@@ -7,11 +7,19 @@ violation is reported like any other validation error, with its field
 location and without echoing the submitted value.
 """
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.modules.candidate_profiles.domain import (
     CandidateFact,
@@ -26,9 +34,12 @@ from app.modules.candidate_profiles.domain import (
     Link,
     Skill,
     SkillProficiency,
+    Unchanged,
     VerificationStatus,
     WorkExperience,
     YearMonth,
+    normalize_display_name,
+    normalize_headline,
 )
 
 # A calendar month as ``YYYY-MM``; the domain checks the month and year range.
@@ -50,6 +61,14 @@ def _format_month(value: YearMonth) -> YearMonthText:
 
 def _format_optional_month(value: YearMonth | None) -> YearMonthText | None:
     return None if value is None else _format_month(value)
+
+
+def _domain_checked[V, R](normalize: Callable[[V], R], value: V) -> R:
+    """Apply a domain normalizer, reporting a rule violation as a validation error."""
+    try:
+        return normalize(value)
+    except InvalidCandidateProfileError as error:
+        raise ValueError(str(error)) from None
 
 
 class _Schema(BaseModel):
@@ -213,6 +232,36 @@ class AddFactRequest(_Schema):
         description="Defaults to user-entered. User-entered facts are verified on creation; "
         "imported facts start unverified.",
     )
+
+
+class EditProfileRequest(_Schema):
+    """A partial update: omitted fields are kept."""
+
+    display_name: str | None = Field(default=None, description="Cannot be null or blank.")
+    headline: str | None = Field(default=None, description="`null` or blank clears it.")
+
+    @field_validator("display_name")
+    @classmethod
+    def _valid_display_name(cls, value: str | None) -> str:
+        # Runs only when the field is given, so an explicit null is rejected here.
+        if value is None:
+            raise ValueError("display_name must not be null")
+        return _domain_checked(normalize_display_name, value)
+
+    @field_validator("headline")
+    @classmethod
+    def _valid_headline(cls, value: str | None) -> str | None:
+        return _domain_checked(normalize_headline, value)
+
+    def display_name_change(self) -> str | Unchanged:
+        if "display_name" not in self.model_fields_set or self.display_name is None:
+            return Unchanged.UNCHANGED
+        return self.display_name
+
+    def headline_change(self) -> str | Unchanged | None:
+        if "headline" not in self.model_fields_set:
+            return Unchanged.UNCHANGED
+        return self.headline
 
 
 # --- Responses ----------------------------------------------------------------------

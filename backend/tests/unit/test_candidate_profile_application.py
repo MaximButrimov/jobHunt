@@ -14,6 +14,7 @@ from app.modules.candidate_profiles.application import (
     CandidateProfileNotFoundError,
     WorkspaceNotFoundError,
     add_fact,
+    edit_profile,
     get_or_create_profile,
     get_profile,
     list_facts,
@@ -44,6 +45,7 @@ class FakeCandidateProfileStore:
         self.profiles: dict[UUID, CandidateProfile] = {}
         self.facts: dict[UUID, CandidateFact] = {}
         self.verification_updates: list[CandidateFact] = []
+        self.profile_updates: list[CandidateProfile] = []
 
     async def add_profile_if_absent(self, profile: CandidateProfile) -> CandidateProfile:
         if profile.workspace_id not in self.workspace_ids:
@@ -52,6 +54,13 @@ class FakeCandidateProfileStore:
 
     async def get_profile(self, workspace_id: UUID) -> CandidateProfile | None:
         return self.profiles.get(workspace_id)
+
+    async def lock_profile(self, workspace_id: UUID) -> CandidateProfile | None:
+        return self.profiles.get(workspace_id)
+
+    async def update_profile(self, profile: CandidateProfile) -> None:
+        self.profile_updates.append(profile)
+        self.profiles[profile.workspace_id] = profile
 
     async def add_fact(self, fact: CandidateFact) -> None:
         self.facts[fact.id] = fact
@@ -258,3 +267,51 @@ def test_get_profile_does_not_create_one(store: FakeCandidateProfileStore) -> No
         run(get_profile(store, WORKSPACE_ID))
 
     assert store.profiles == {}
+
+
+# --- edit_profile -------------------------------------------------------------------
+
+
+def test_edit_profile_persists_the_change(store: FakeCandidateProfileStore) -> None:
+    created = run(get_or_create_profile(store, WORKSPACE_ID, now=NOW)).profile
+
+    edited = run(
+        edit_profile(store, WORKSPACE_ID, display_name="Alex", headline="Analyst", now=LATER)
+    )
+
+    assert (edited.display_name, edited.headline, edited.updated_at) == ("Alex", "Analyst", LATER)
+    assert (edited.id, edited.created_at) == (created.id, created.created_at)
+    assert store.profiles[WORKSPACE_ID] == edited
+    assert store.profile_updates == [edited]
+
+
+def test_edit_profile_keeps_omitted_fields(store: FakeCandidateProfileStore) -> None:
+    run(get_or_create_profile(store, WORKSPACE_ID, now=NOW))
+    run(edit_profile(store, WORKSPACE_ID, headline="Analyst", now=LATER))
+
+    edited = run(edit_profile(store, WORKSPACE_ID, display_name="Alex", now=LATER))
+
+    assert (edited.display_name, edited.headline) == ("Alex", "Analyst")
+
+
+def test_edit_profile_without_a_change_writes_nothing(store: FakeCandidateProfileStore) -> None:
+    created = run(get_or_create_profile(store, WORKSPACE_ID, now=NOW)).profile
+
+    assert run(edit_profile(store, WORKSPACE_ID, now=LATER)) == created
+    assert store.profile_updates == []
+
+
+def test_edit_profile_requires_a_profile(store: FakeCandidateProfileStore) -> None:
+    with pytest.raises(CandidateProfileNotFoundError):
+        run(edit_profile(store, WORKSPACE_ID, display_name="Alex", now=NOW))
+
+
+def test_edit_profile_rejects_invalid_values_without_writing(
+    store: FakeCandidateProfileStore,
+) -> None:
+    run(get_or_create_profile(store, WORKSPACE_ID, now=NOW))
+
+    with pytest.raises(InvalidCandidateProfileError):
+        run(edit_profile(store, WORKSPACE_ID, display_name=" ", now=LATER))
+
+    assert store.profile_updates == []

@@ -19,6 +19,7 @@ from app.modules.candidate_profiles.application import (
     GetOrCreateProfileResult,
     WorkspaceNotFoundError,
     add_fact,
+    edit_profile,
     get_or_create_profile,
     list_facts,
     verify_fact,
@@ -326,3 +327,58 @@ def test_concurrent_verifications_agree_on_one_verified_at(migrated: Config) -> 
 
     assert stored.is_verified
     assert all(result == stored for result in results)
+
+
+# --- Editing the profile ------------------------------------------------------------
+
+
+def test_edit_is_persisted_and_keeps_identity(migrated: Config) -> None:
+    later = NOW + timedelta(hours=1)
+
+    async def work(
+        engine: AsyncEngine, sessions: Sessions
+    ) -> tuple[CandidateProfile, CandidateProfile, CandidateProfile | None]:
+        created = (await _get_or_create(sessions)).profile
+        edited = await _in_transaction(
+            sessions,
+            lambda store: edit_profile(
+                store, WORKSPACE_ID, display_name="Alex", headline="Analyst", now=later
+            ),
+        )
+        async with sessions() as session:
+            stored = await SqlAlchemyCandidateProfileStore(session).get_profile(WORKSPACE_ID)
+        return created, edited, stored
+
+    created, edited, stored = _with_sessions(work)
+
+    assert stored == edited
+    assert (edited.display_name, edited.headline, edited.updated_at) == ("Alex", "Analyst", later)
+    assert (edited.id, edited.workspace_id, edited.created_at) == (
+        created.id,
+        created.workspace_id,
+        created.created_at,
+    )
+
+
+def test_concurrent_edits_of_different_fields_are_all_kept(migrated: Config) -> None:
+    async def work(engine: AsyncEngine, sessions: Sessions) -> CandidateProfile | None:
+        await _get_or_create(sessions)
+        later = NOW + timedelta(hours=1)
+
+        async def rename(store: SqlAlchemyCandidateProfileStore) -> CandidateProfile:
+            return await edit_profile(store, WORKSPACE_ID, display_name="Alex", now=later)
+
+        async def set_headline(store: SqlAlchemyCandidateProfileStore) -> CandidateProfile:
+            return await edit_profile(store, WORKSPACE_ID, headline="Analyst", now=later)
+
+        # The row lock serializes the edits, so neither overwrites the other.
+        await asyncio.gather(
+            _in_transaction(sessions, rename), _in_transaction(sessions, set_headline)
+        )
+        async with sessions() as session:
+            return await SqlAlchemyCandidateProfileStore(session).get_profile(WORKSPACE_ID)
+
+    stored = _with_sessions(work)
+
+    assert stored is not None
+    assert (stored.display_name, stored.headline) == ("Alex", "Analyst")
